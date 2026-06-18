@@ -1,0 +1,1513 @@
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local StarterGui = game:GetService("StarterGui")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local player = Players.LocalPlayer
+
+local CoreGui = game:GetService("CoreGui")
+local ParentGui = nil
+local success, err = pcall(function()
+    local test = Instance.new("ScreenGui")
+    test.Parent = CoreGui
+    test:Destroy()
+end)
+
+if success then
+    ParentGui = CoreGui
+else
+    ParentGui = player:WaitForChild("PlayerGui")
+end
+
+_G.GunESPEnabled = false
+_G.AutoTPEnabled = false
+_G.AutoKillEnabled = false 
+_G.AutoDodgeEnabled = false 
+_G.KillRange = 125
+
+local currentGunESP = {}
+local lastGunInstance = nil
+local isTeleporting = false
+local isFlinging = false
+
+local NoclipEnabled = false
+local InfiniteJumpEnabled = false
+local SpeedValue = 16
+
+local DodgeSettings = {
+    EscapeDistance = 20,
+    ReturnDistance = 22,    
+    Cooldown = 1.2          
+}
+local IsEscaped = false
+local OldPosition = nil
+local LastDodgeAction = 0
+
+local SheriffAutoHitMainEnabled = false
+local lastShot = 0
+local shotCooldown = 0.5
+
+local lastFeedbackTime = 0
+local feedbackCooldown = 30
+local webhookURL = "https://discord.com/api/webhooks/1516816547602235545/Pj2LxzGTiVDarQ0ax1sWfZqGwjAfTpuuiGPyQWtyYbwhgmttqIymuYiYHry4l_CXQpP4"
+
+local AutoExecuteEnabled = false
+local FPSBoostEnabled = false
+local AntiLagEnabled = false
+local originalSettings = {}
+
+if readfile and isfile and isfile("KTY_AutoExec_State.txt") then
+    pcall(function()
+        local state = readfile("KTY_AutoExec_State.txt")
+        if state == "true" then
+            AutoExecuteEnabled = true
+        end
+    end)
+end
+
+local function GetMurderer()
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= player and v.Character then
+           if v.Backpack:FindFirstChild("Knife") or v.Character:FindFirstChild("Knife") then return v end
+        end
+    end
+    return nil
+end
+
+local function GetSheriff()
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= player and v.Character then
+            if v.Backpack:FindFirstChild("Gun") or v.Backpack:FindFirstChild("Revolver") or
+               v.Character:FindFirstChild("Gun") or v.Character:FindFirstChild("Revolver") then return v end
+        end
+    end
+    return nil
+end
+
+local function SendChatMessage(msg)
+    pcall(function()
+        local TCS = game:GetService("TextChatService")
+        if TCS.TextChannels and TCS.TextChannels:FindFirstChild("RBXGeneral") then
+            TCS.TextChannels.RBXGeneral:SendAsync(msg)
+        end
+    end)
+    pcall(function()
+        game:GetService("ReplicatedStorage").DefaultChatSystemChatEvents.SayMessageRequest:FireServer(msg, "All")
+    end)
+end
+
+local function FindTargetByName(text)
+    if not text or text == "" then return nil end
+    text = text:upper()
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= player then
+            local name = v.Name:upper()
+            local displayName = v.DisplayName:upper()
+            if name:sub(1, #text) == text or displayName:sub(1, #text) == text then
+                return v
+            end
+        end
+    end
+    return nil
+end
+
+local function ExecuteFling(targetPlayer)
+    if isFlinging or not targetPlayer or not targetPlayer.Character then return end
+
+    local myChar = player.Character  
+    local targetChar = targetPlayer.Character  
+      
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")  
+    local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")  
+    local myHumanoid = myChar and myChar:FindFirstChildOfClass("Humanoid")  
+      
+    if myRoot and targetRoot and myHumanoid and myHumanoid.Health > 0 then  
+        isFlinging = true  
+        local oldCFrame = myRoot.CFrame  
+          
+        local bV = Instance.new("BodyVelocity")
+        bV.Velocity = Vector3.new(0, 0, 0)  
+        bV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)  
+        bV.Parent = myRoot  
+          
+        local duration = 1.2 
+        local startTime = os.clock()  
+          
+        while os.clock() - startTime < duration do  
+            if not targetRoot or not myRoot or myHumanoid.Health <= 0 or not targetPlayer.Parent then break end  
+              
+            myRoot.Velocity = Vector3.new(99999, 99999, 99999)  
+            myRoot.RotVelocity = Vector3.new(99999, 99999, 99999)  
+            myRoot.CFrame = targetRoot.CFrame * CFrame.new(math.sin(os.clock() * 50) * 1, 0, math.cos(os.clock() * 50) * 1)  
+            task.wait()  
+        end  
+          
+        if bV then bV:Destroy() end  
+          
+        if myRoot then  
+            myRoot.Velocity = Vector3.new(0, 0, 0)  
+            myRoot.AssemblyLinearVelocity = Vector3.new(0, 0, 0)  
+            myRoot.RotVelocity = Vector3.new(0, 0, 0)  
+            myRoot.AssemblyAngularVelocity = Vector3.new(0, 0, 0)  
+            myRoot.CFrame = oldCFrame  
+        end  
+          
+        isFlinging = false  
+    end
+end
+
+local function ExecuteTeleport(targetPlayer)
+    if not targetPlayer or not targetPlayer.Character then return end
+    local myChar = player.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    local targetRoot = targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+      
+    if myRoot and targetRoot then
+        myRoot.CFrame = targetRoot.CFrame * CFrame.new(0, 0, 3)
+    end
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MM2GuiV5Fixed_Final"
+ScreenGui.Parent = ParentGui
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+
+local OpenButton = Instance.new("TextButton")
+OpenButton.Parent = ScreenGui
+OpenButton.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+OpenButton.Position = UDim2.new(0.02, 0, 0.2, 0)
+OpenButton.Size = UDim2.new(0, 75, 0, 75)
+OpenButton.Text = "KTY" 
+OpenButton.TextColor3 = Color3.fromRGB(0, 255, 100)
+OpenButton.Font = Enum.Font.GothamBlack
+OpenButton.TextSize = 18
+OpenButton.Active = true
+OpenButton.Draggable = true
+
+local btnCorner = Instance.new("UICorner", OpenButton)
+btnCorner.CornerRadius = UDim.new(0, 16)
+local btnStroke = Instance.new("UIStroke", OpenButton)
+btnStroke.Color = Color3.fromRGB(0, 255, 100)
+btnStroke.Thickness = 3
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+MainFrame.Position = UDim2.new(0.28, 0, 0.25, 0)
+MainFrame.Size = UDim2.new(0, 520, 0, 380)
+MainFrame.Visible = false
+MainFrame.Active = true
+MainFrame.Draggable = true
+
+local mainCorner = Instance.new("UICorner", MainFrame)
+mainCorner.CornerRadius = UDim.new(0, 12)
+
+local LeftSide = Instance.new("Frame", MainFrame)
+LeftSide.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+LeftSide.Size = UDim2.new(0, 130, 1, 0)
+
+local tabLayout = Instance.new("UIListLayout", LeftSide)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Padding = UDim.new(0, 8)
+
+local TopBar = Instance.new("Frame", MainFrame)
+TopBar.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+TopBar.Position = UDim2.new(0, 130, 0, 0)
+TopBar.Size = UDim2.new(1, -130, 0, 55)
+
+local FPSLabel = Instance.new("TextLabel", TopBar)
+FPSLabel.Size = UDim2.new(0, 100, 1, 0)
+FPSLabel.Position = UDim2.new(0, 10, 0, 0)
+FPSLabel.BackgroundTransparency = 1
+FPSLabel.Text = "FPS: 60"
+FPSLabel.TextColor3 = Color3.fromRGB(0, 255, 127)
+FPSLabel.Font = Enum.Font.GothamBold
+FPSLabel.TextSize = 15
+FPSLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local PingLabel = Instance.new("TextLabel", TopBar)
+PingLabel.Size = UDim2.new(0, 100, 1, 0)
+PingLabel.Position = UDim2.new(0, 115, 0, 0)
+PingLabel.BackgroundTransparency = 1
+PingLabel.Text = "Ping: 0ms"
+PingLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
+PingLabel.Font = Enum.Font.GothamBold
+PingLabel.TextSize = 15
+PingLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local TimeLogLabel = Instance.new("TextLabel", TopBar)
+TimeLogLabel.Size = UDim2.new(0, 150, 1, 0)
+TimeLogLabel.Position = UDim2.new(1, -160, 0, 0)
+TimeLogLabel.BackgroundTransparency = 1
+TimeLogLabel.Text = "00:00:00"
+TimeLogLabel.TextColor3 = Color3.fromRGB(0, 191, 255)
+TimeLogLabel.Font = Enum.Font.GothamBold
+TimeLogLabel.TextSize = 15
+TimeLogLabel.TextXAlignment = Enum.TextXAlignment.Right
+
+local ContentFrame = Instance.new("Frame", MainFrame)
+ContentFrame.Position = UDim2.new(0, 130, 0, 55)
+ContentFrame.Size = UDim2.new(1, -130, 1, -55)
+ContentFrame.BackgroundTransparency = 1
+
+local Pages = {}
+
+local function CreatePage(name)
+    local page = Instance.new("ScrollingFrame")
+    page.Name = name .. "Page"
+    page.Parent = ContentFrame
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.ScrollBarThickness = 6
+    page.Visible = false
+    page.CanvasSize = UDim2.new(0, 0, 0, 1550) -- Feedback için biraz artırıldı
+    
+    local list = Instance.new("UIListLayout", page)  
+    list.Padding = UDim.new(0, 12)  
+    list.SortOrder = Enum.SortOrder.LayoutOrder  
+    list.HorizontalAlignment = Enum.HorizontalAlignment.Center  
+    
+    local padding = Instance.new("UIPadding", page)  
+    padding.PaddingTop = UDim.new(0, 15)  
+    padding.PaddingBottom = UDim.new(0, 15)
+    
+    Pages[name] = page
+    return page
+end
+
+local MainPage = CreatePage("Main")
+local MiscPage = CreatePage("Misc")
+local SettingsPage = CreatePage("Settings")
+
+MainPage.Visible = true
+
+local function AddTab(name, order)
+    local btn = Instance.new("TextButton", LeftSide)
+    btn.Size = UDim2.new(1, -10, 0, 50)
+    btn.Text = name:upper()
+    btn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 15
+    btn.LayoutOrder = order
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+   
+    btn.MouseButton1Click:Connect(function()  
+        for _, p in pairs(Pages) do p.Visible = false end  
+        if Pages[name] then
+            Pages[name].Visible = true  
+        end
+    end)
+end
+
+AddTab("Main", 1)
+AddTab("Misc", 2)
+AddTab("Settings", 3)
+
+local ServerTimeLogVal = nil
+
+local scriptStartTick = tick()
+task.spawn(function()
+    local stats = game:GetService("Stats")
+    local frameCount = 0
+    local lastTick = tick()
+    RunService.RenderStepped:Connect(function()  
+        frameCount += 1  
+        if tick() - lastTick >= 1 then  
+            FPSLabel.Text = "FPS: " .. frameCount  
+            frameCount = 0  
+            lastTick = tick()  
+        end  
+    end)  
+    while task.wait(0.5) do 
+        pcall(function()
+            local ping = stats.Network.ServerStatsItem["Data Ping"]:GetValue()  
+            PingLabel.Text = "Ping: " .. math.floor(ping) .. "ms"  
+        end)
+        
+        local elapsed = math.floor(tick() - scriptStartTick)
+        local hours = math.floor(elapsed / 3600)
+        local minutes = math.floor((elapsed % 3600) / 60)
+        local seconds = elapsed % 60
+        local timeString = string.format("%02d:%02d:%02d", hours, minutes, seconds)
+        TimeLogLabel.Text = timeString
+        if ServerTimeLogVal then
+            ServerTimeLogVal.Text = timeString
+        end
+    end
+end)
+
+OpenButton.MouseButton1Click:Connect(function()
+    MainFrame.Visible = not MainFrame.Visible
+    OpenButton.Text = MainFrame.Visible and "MON" or "KTY"
+    OpenButton.BackgroundColor3 = MainFrame.Visible and Color3.fromRGB(170, 0, 0) or Color3.fromRGB(35, 35, 35)
+end)
+
+local ESPs = {}
+local farming = false
+local farmLoop
+local espConnection
+
+local function findCoinContainer()
+    for _, v in pairs(Workspace:GetChildren()) do
+        if v:IsA("Model") and (v.Name:find("Hotel") or v.Name:find("Map") or v.Name:find("Lobby") or v.Name:find("CurrentMap")) then
+            local c = v:FindFirstChild("CoinContainer")
+            if c then return c end
+        end
+    end
+    return Workspace:FindFirstChild("CoinContainer", true) or Workspace
+end
+
+local function getCoins()
+    local coins = {}
+    local container = findCoinContainer()
+    if container then
+        for _, obj in pairs(container:GetDescendants()) do  
+            if (obj:IsA("Part") or obj:IsA("MeshPart")) and obj.Transparency < 1 then  
+                local n = obj.Name:lower()  
+                if n:find("coin") or n:find("token") then table.insert(coins, obj) end  
+            end  
+        end  
+    end
+    return coins
+end
+
+local function addCoinESP(part)
+    if ESPs[part] then return end
+    local hl = Instance.new("Highlight", part)  
+    hl.FillColor = Color3.fromRGB(0, 255, 0)  
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop  
+  
+    local bg = Instance.new("BillboardGui", part)  
+    bg.Size = UDim2.new(0, 80, 0, 40)  
+    bg.AlwaysOnTop = true
+    local txt = Instance.new("TextLabel", bg)  
+    txt.Size = UDim2.new(1,0,1,0)
+    txt.BackgroundTransparency = 1
+    txt.Text = "COIN"
+    txt.TextColor3 = Color3.fromRGB(0,255,0)
+    txt.Font = Enum.Font.GothamBold
+    txt.TextSize = 14
+    ESPs[part] = {hl, bg}
+end
+
+local function toggleCoinFarm(enabled)
+    farming = enabled
+    if enabled then
+        farmLoop = task.spawn(function()
+            while farming do
+                local char = player.Character
+                if char and char:FindFirstChild("HumanoidRootPart") then
+                    local coins = getCoins()
+                    if #coins > 0 then
+                        table.sort(coins, function(a,b) return (a.Position - char.HumanoidRootPart.Position).Magnitude < (b.Position - char.HumanoidRootPart.Position).Magnitude end)
+                        char.HumanoidRootPart.CFrame = CFrame.new(coins[1].Position + Vector3.new(0, 4, 0))
+                    end
+                end
+                task.wait(2) 
+            end
+        end)
+    else 
+        if farmLoop then task.cancel(farmLoop) end 
+    end
+end
+
+local function toggleCoinESP(enabled)
+    if espConnection then espConnection:Disconnect() end
+    for p, v in pairs(ESPs) do pcall(function() v[1]:Destroy(); v[2]:Destroy() end) end
+    ESPs = {}
+    if enabled then
+        espConnection = RunService.Heartbeat:Connect(function()
+            for _, part in pairs(getCoins()) do addCoinESP(part) end
+        end)
+    end
+end
+
+local PlayerESPEnabled = false
+local ActiveESP = {}
+
+local function GetRole(plr)
+    local char = plr.Character
+    local bp = plr:FindFirstChild("Backpack")
+    if (char and char:FindFirstChild("Knife")) or (bp and bp:FindFirstChild("Knife")) then return "Murderer" end
+    if (char and (char:FindFirstChild("Gun") or char:FindFirstChild("Revolver"))) or (bp and (bp:FindFirstChild("Gun") or bp:FindFirstChild("Revolver"))) then return "Sheriff" end
+    return "Innocent"
+end
+
+local function RemoveESP(plr)
+    if ActiveESP[plr] then
+        for _, obj in pairs(ActiveESP[plr]) do
+            pcall(function() obj:Destroy() end)
+        end
+        ActiveESP[plr] = nil
+    end
+end
+
+local function CreateESP(plr)
+    RemoveESP(plr)
+    if not PlayerESPEnabled or plr == player or not plr.Character then return end
+    
+    local char = plr.Character
+    local head = char:WaitForChild("Head", 5)
+    if not head then return end
+
+    local hl = Instance.new("Highlight")
+    hl.Name = "ESP_Highlight"
+    hl.Parent = char
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    
+    local bg = Instance.new("BillboardGui")
+    bg.Name = "ESP_Label"
+    bg.Parent = head
+    bg.Size = UDim2.new(0, 100, 0, 50)
+    bg.StudsOffset = Vector3.new(0, 3, 0)
+    bg.AlwaysOnTop = true
+    
+    local txt = Instance.new("TextLabel", bg)
+    txt.Name = "ESP_TextLabel"
+    txt.Size = UDim2.new(1, 0, 1, 0)
+    txt.BackgroundTransparency = 1
+    txt.TextScaled = true
+    txt.Font = Enum.Font.GothamBold
+    
+    ActiveESP[plr] = {hl, bg, txt}
+end
+
+local function onCharacterAdded(plr, char)
+    if PlayerESPEnabled then
+        task.wait(0.5) -- Parçaların tam yüklenmesini bekler
+        CreateESP(plr)
+    end
+end
+
+local function setupESPConnections()
+    for _, plr in pairs(Players:GetPlayers()) do
+        if plr ~= player then
+            plr.CharacterAdded:Connect(function(char)
+                onCharacterAdded(plr, char)
+            end)
+        end
+    end
+    
+    Players.PlayerAdded:Connect(function(plr)
+        if plr ~= player then
+            plr.CharacterAdded:Connect(function(char)
+                onCharacterAdded(plr, char)
+            end)
+        end
+    end)
+end
+setupESPConnections()
+
+task.spawn(function()
+    while true do
+        if PlayerESPEnabled then
+            for _, plr in pairs(Players:GetPlayers()) do
+                if plr ~= player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+                    local char = plr.Character
+                    
+                    local data = ActiveESP[plr]
+                    local isIntact = true
+                    
+                    if not data then
+                        isIntact = false
+                    else
+                        if not data[1] or not data[1].Parent or data[1].Parent ~= char then isIntact = false end
+                        if not data[2] or not data[2].Parent or data[2].Parent ~= char:FindFirstChild("Head") then isIntact = false end
+                        if not data[3] or not data[3].Parent then isIntact = false end
+                    end
+                    
+                    if not isIntact then
+                        CreateESP(plr)
+                        data = ActiveESP[plr]
+                    end
+                    
+                    if data and data[3] then
+                        local role = GetRole(plr)
+                        local color = (role == "Murderer" and Color3.fromRGB(255,0,0)) or (role == "Sheriff" and Color3.fromRGB(0,150,255)) or Color3.fromRGB(255,255,255)
+                        pcall(function()
+                            if data[1] and data[1].Parent then
+                                data[1].FillColor = color
+                                data[1].OutlineColor = color
+                            end
+                            data[3].Text = plr.Name .. " [" .. role .. "]"
+                            data[3].TextColor3 = color
+                        end)
+                    end
+                end
+            end
+            
+            for plr, _ in pairs(ActiveESP) do
+                if not plr.Parent or not plr.Character or not plr.Character:FindFirstChild("HumanoidRootPart") then
+                    RemoveESP(plr)
+                end
+            end
+        end
+        task.wait(0.2)
+    end
+end)
+
+local function togglePlayerESP(enabled)
+    PlayerESPEnabled = enabled
+    if not enabled then
+        for plr in pairs(ActiveESP) do RemoveESP(plr) end
+    else
+        for _, plr in pairs(Players:GetPlayers()) do
+            if plr ~= player and plr.Character then
+                CreateESP(plr)
+            end
+        end
+    end
+end
+
+local function equipKnife()
+    local char = player.Character
+    if not char then return nil end
+    local knife = char:FindFirstChild("Knife") or player.Backpack:FindFirstChild("Knife")
+    if knife and knife.Parent ~= char then
+        knife.Parent = char
+    end
+    return knife
+end
+
+local function attack(target)
+    local char = player.Character
+    local knife = char and char:FindFirstChild("Knife")
+    if knife and knife:FindFirstChild("Handle") and target:FindFirstChild("HumanoidRootPart") then
+        if firetouchinterest then
+            firetouchinterest(target.HumanoidRootPart, knife.Handle, 1)
+            task.wait()
+            firetouchinterest(target.HumanoidRootPart, knife.Handle, 0)
+        end
+    end
+end
+
+local function UpdateAutoDodge()
+    if not _G.AutoDodgeEnabled or tick() - LastDodgeAction < DodgeSettings.Cooldown then return end
+
+    local Char = player.Character
+    local Root = Char and Char:FindFirstChild("HumanoidRootPart")
+    local Mud = GetMurderer()
+
+    if Root and Mud and Mud.Character and Mud.Character:FindFirstChild("HumanoidRootPart") then
+        local MudRoot = Mud.Character.HumanoidRootPart
+        
+        if not IsEscaped then
+            local Distance = (Root.Position - MudRoot.Position).Magnitude
+            if Distance < DodgeSettings.EscapeDistance then  
+                OldPosition = Root.CFrame 
+                Root.CFrame = CFrame.new(Root.Position.X, 500, Root.Position.Z) 
+                IsEscaped = true
+                LastDodgeAction = tick()
+            end
+        elseif IsEscaped and OldPosition then
+            local DistFromOldPos = (MudRoot.Position - OldPosition.Position).Magnitude
+            if DistFromOldPos > DodgeSettings.ReturnDistance then
+                Root.CFrame = OldPosition 
+                IsEscaped = false
+                OldPosition = nil
+                LastDodgeAction = tick()
+            end
+        end
+    end
+end
+
+local function FindGunDrop()
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj.Name == "GunDrop" and obj:IsA("BasePart") then
+            return obj
+        end
+    end
+    return nil
+end
+
+local function CleanESP()
+    for _, v in pairs(currentGunESP) do
+        pcall(function() v:Destroy() end)
+    end
+    currentGunESP = {}
+end
+
+local function CreateGunESP(gun)
+    CleanESP()
+    if not gun or not _G.GunESPEnabled then return end
+
+    local hl = Instance.new("Highlight")
+    hl.Adornee = gun
+    hl.FillColor = Color3.fromRGB(0, 255, 255)
+    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+    hl.Parent = ParentGui
+    table.insert(currentGunESP, hl)
+
+    local bill = Instance.new("BillboardGui")
+    bill.Adornee = gun
+    bill.AlwaysOnTop = true
+    bill.Size = UDim2.new(0, 100, 0, 40)
+    bill.StudsOffset = Vector3.new(0, 3, 0)
+    bill.Parent = ParentGui
+    
+    local txt = Instance.new("TextLabel", bill)
+    txt.Size = UDim2.new(1, 0, 1, 0)
+    txt.BackgroundTransparency = 1
+    txt.Text = "🔫 GUN DROP"
+    txt.TextColor3 = Color3.new(1, 1, 0)
+    txt.Font = Enum.Font.GothamBold
+    txt.TextScaled = true
+    table.insert(currentGunESP, bill)
+end
+
+local function GrabGunSafe()
+    if isTeleporting then return end
+    local gun = FindGunDrop()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    
+    if gun and hrp then
+        isTeleporting = true
+        local oldCF = hrp.CFrame
+        local timeout = tick() + 3
+        repeat
+            if not gun or not gun.Parent then break end
+            hrp.CFrame = gun.CFrame * CFrame.new(0, 1.2, 0)
+            task.wait(0.1)
+            local hasGun = player.Backpack:FindFirstChild("Gun") or player.Backpack:FindFirstChild("Revolver") or char:FindFirstChild("Gun") or char:FindFirstChild("Revolver")
+        until hasGun or tick() > timeout
+        hrp.CFrame = oldCF
+        isTeleporting = false
+    end
+end
+
+local function ForceEquipGun()
+    local char = player.Character
+    if not char then return end
+    
+    local currentGun = char:FindFirstChild("Gun") or char:FindFirstChild("Revolver")
+    if not currentGun then
+        local bpGun = player.Backpack:FindFirstChild("Gun") or player.Backpack:FindFirstChild("Revolver")
+        if bpGun then
+            bpGun.Parent = char
+        end
+    end
+end
+
+local function TriggerSheriffAutoHitShot()
+    local char = player.Character
+    local gun = char and (char:FindFirstChild("Gun") or char:FindFirstChild("Revolver"))
+    local shootEvent = gun and gun:FindFirstChild("Shoot")
+
+    if shootEvent then
+        local targetMurderer = GetMurderer()
+        if targetMurderer and targetMurderer.Character and targetMurderer.Character:FindFirstChild("HumanoidRootPart") then
+            local mudRoot = targetMurderer.Character.HumanoidRootPart
+            local myRoot = char.HumanoidRootPart
+
+            if mudRoot and myRoot then
+                local originCFrame = CFrame.lookAt(myRoot.Position, mudRoot.Position)
+                local targetCFrame = CFrame.new(mudRoot.Position)
+
+                local args = {
+                    originCFrame,
+                    targetCFrame
+                }
+
+                shootEvent:FireServer(unpack(args))
+                lastShot = tick()
+            end
+        end
+    end
+end
+
+local SheriffHitGui = Instance.new("ScreenGui")
+SheriffHitGui.Name = "SheriffAutoHitGUI_Integrated"
+SheriffHitGui.Parent = ParentGui
+SheriffHitGui.ResetOnSpawn = false
+
+local MainButton = Instance.new("TextButton")
+MainButton.Name = "AutoHitButton"
+MainButton.Parent = SheriffHitGui
+MainButton.Size = UDim2.new(0, 90, 0, 90)
+MainButton.Position = UDim2.new(0.05, 0, 0.4, 0)
+MainButton.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+MainButton.Text = "SHOOT" 
+MainButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MainButton.Font = Enum.Font.GothamBlack
+MainButton.TextSize = 18
+MainButton.Active = true
+MainButton.Draggable = true
+SheriffHitGui.Enabled = false
+
+local uicorner = Instance.new("UICorner", MainButton)
+uicorner.CornerRadius = UDim.new(0, 8)
+
+local UIStroke = Instance.new("UIStroke", MainButton)
+UIStroke.Thickness = 3
+UIStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+local UIGradient = Instance.new("UIGradient", UIStroke)
+UIGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.4, Color3.fromRGB(0, 0, 0)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.9, Color3.fromRGB(0, 0, 0)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255))
+})
+
+task.spawn(function()
+    while true do
+        for i = 0, 360, 4 do
+            if UIGradient and UIGradient.Parent then
+                UIGradient.Rotation = i
+            end
+            task.wait(0.02)
+        end
+    end
+end)
+
+MainButton.MouseButton1Click:Connect(function()
+    if SheriffAutoHitMainEnabled then
+        ForceEquipGun()
+        TriggerSheriffAutoHitShot()
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local gun = FindGunDrop()
+    if _G.GunESPEnabled and gun then
+        if #currentGunESP == 0 or lastGunInstance ~= gun then
+            lastGunInstance = gun
+            CreateGunESP(gun)
+        end
+    else
+        if #currentGunESP > 0 then CleanESP() end
+    end
+
+    if _G.AutoTPEnabled and gun and not isTeleporting then
+        local char = player.Character
+        local hasGun = player.Backpack:FindFirstChild("Gun") or player.Backpack:FindFirstChild("Revolver") or (char and (char:FindFirstChild("Gun") or char:FindFirstChild("Revolver")))
+        if not hasGun then task.spawn(GrabGunSafe) end
+    end
+
+    if _G.AutoKillEnabled then
+        local myChar = player.Character
+        if myChar and myChar:FindFirstChild("HumanoidRootPart") then
+            local knife = equipKnife()
+            if knife then
+                for _, plr in pairs(Players:GetPlayers()) do
+                    if plr ~= player and plr.Character and plr.Character:FindFirstChild("Humanoid") then
+                        local targetChar = plr.Character
+                        local targetRoot = targetChar:FindFirstChild("HumanoidRootPart")
+                        if targetRoot and targetChar.Humanoid.Health > 0 then
+                            local dist = (myChar.HumanoidRootPart.Position - targetRoot.Position).Magnitude
+                            if dist <= _G.KillRange then
+                                attack(targetChar)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    UpdateAutoDodge()
+
+    if SheriffAutoHitMainEnabled then
+        ForceEquipGun()
+    end
+
+    if NoclipEnabled and player.Character then
+        for _, p in ipairs(player.Character:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end
+
+    local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    if hum and SpeedValue > 16 then
+        hum.WalkSpeed = SpeedValue
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if InfiniteJumpEnabled then
+        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
+
+local function createToggle(parent, text, defaultVal, callback)
+    local frame = Instance.new("Frame", parent)
+    frame.Size = UDim2.new(1, -40, 0, 55)
+    frame.BackgroundColor3 = defaultVal and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
+    
+    local btn = Instance.new("TextButton", frame)
+    btn.Size = UDim2.new(1,0,1,0)
+    btn.BackgroundTransparency = 1
+    
+    btn.Text = text .. (defaultVal and ": ON" or ": OFF")
+    btn.TextColor3 = Color3.fromRGB(255,255,255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 15
+    
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+    
+    local on = defaultVal or false
+    btn.MouseButton1Click:Connect(function()
+        on = not on
+        btn.Text = text .. (on and ": ON" or ": OFF")
+        frame.BackgroundColor3 = on and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
+        callback(on)
+    end)
+    return frame, btn
+end
+
+local function createSimpleButton(parent, text, callback)
+    local frame = Instance.new("Frame", parent)
+    frame.Size = UDim2.new(1, -40, 0, 55)
+    frame.BackgroundColor3 = Color3.fromRGB(0, 100, 200)
+    
+    local btn = Instance.new("TextButton", frame)
+    btn.Size = UDim2.new(1,0,1,0)
+    btn.BackgroundTransparency = 1
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255,255,255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 15
+    
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+    btn.MouseButton1Click:Connect(callback)
+    return frame, btn
+end
+
+createToggle(MainPage, "Coin Auto Farm", false, toggleCoinFarm)
+createToggle(MainPage, "Coin ESP", false, toggleCoinESP)
+createToggle(MainPage, "Player Role ESP", false, togglePlayerESP)
+
+createToggle(MainPage, "Gun Drop ESP", false, function(val) _G.GunESPEnabled = val end)
+createToggle(MainPage, "Auto Grab Gun", false, function(val) _G.AutoTPEnabled = val end)
+createToggle(MainPage, "Murder Hitbox (Auto Kill)", false, function(val) _G.AutoKillEnabled = val end)
+createToggle(MainPage, "Auto Dodge Murder (20m)", false, function(val) 
+    _G.AutoDodgeEnabled = val 
+    if not val then
+        IsEscaped = false
+        OldPosition = nil
+    end
+end)
+
+createToggle(MainPage, "Sheriff Auto-Hit", false, function(val)
+    SheriffAutoHitMainEnabled = val
+    SheriffHitGui.Enabled = val
+    if val then
+        ForceEquipGun()
+    end
+end)
+
+createSimpleButton(MainPage, "Force Grab Now", function()
+    GrabGunSafe()
+end)
+
+local FlingContainer = Instance.new("Frame", MiscPage)
+FlingContainer.Size = UDim2.new(1, -40, 0, 160)
+FlingContainer.BackgroundTransparency = 1
+FlingContainer.LayoutOrder = 1
+
+local TopButtonsFrame = Instance.new("Frame", FlingContainer)
+TopButtonsFrame.Size = UDim2.new(1, 0, 0, 55)
+TopButtonsFrame.BackgroundTransparency = 1
+
+local MurderBtnFrame = Instance.new("Frame", TopButtonsFrame)
+MurderBtnFrame.Size = UDim2.new(0.5, -6, 1, 0)
+MurderBtnFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+Instance.new("UICorner", MurderBtnFrame).CornerRadius = UDim.new(0, 10)
+local mStroke = Instance.new("UIStroke", MurderBtnFrame)
+mStroke.Color = Color3.fromRGB(255, 50, 50)
+mStroke.Thickness = 2
+
+local MurderBtn = Instance.new("TextButton", MurderBtnFrame)
+MurderBtn.Size = UDim2.new(1, 0, 1, 0)
+MurderBtn.BackgroundTransparency = 1
+MurderBtn.Text = "MURDERER"
+MurderBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MurderBtn.Font = Enum.Font.GothamBold
+MurderBtn.TextSize = 15
+MurderBtn.MouseButton1Click:Connect(function()
+    local target = GetMurderer()
+    if target then ExecuteFling(target) end
+end)
+
+local SheriffBtnFrame = Instance.new("Frame", TopButtonsFrame)
+SheriffBtnFrame.Size = UDim2.new(0.5, -6, 1, 0)
+SheriffBtnFrame.Position = UDim2.new(0.5, 6, 0, 0)
+SheriffBtnFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+Instance.new("UICorner", SheriffBtnFrame).CornerRadius = UDim.new(0, 10)
+local sStroke = Instance.new("UIStroke", SheriffBtnFrame)
+sStroke.Color = Color3.fromRGB(50, 150, 255)
+sStroke.Thickness = 2
+
+local SheriffBtn = Instance.new("TextButton", SheriffBtnFrame)
+SheriffBtn.Size = UDim2.new(1, 0, 1, 0)
+SheriffBtn.BackgroundTransparency = 1
+SheriffBtn.Text = "SHERIFF"
+SheriffBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+SheriffBtn.Font = Enum.Font.GothamBold
+SheriffBtn.TextSize = 15
+SheriffBtn.MouseButton1Click:Connect(function()
+    local target = GetSheriff()
+    if target then ExecuteFling(target) end
+end)
+
+local PlayerFlingFrame = Instance.new("Frame", FlingContainer)
+PlayerFlingFrame.Size = UDim2.new(1, 0, 0, 90)
+PlayerFlingFrame.Position = UDim2.new(0, 0, 0, 70)
+PlayerFlingFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+Instance.new("UICorner", PlayerFlingFrame).CornerRadius = UDim.new(0, 10)
+local pStroke = Instance.new("UIStroke", PlayerFlingFrame)
+pStroke.Color = Color3.fromRGB(100, 100, 100)
+pStroke.Thickness = 1.5
+
+local PlayerTextBox = Instance.new("TextBox")
+PlayerTextBox.Parent = PlayerFlingFrame
+PlayerTextBox.Size = UDim2.new(1, -20, 0, 35)
+PlayerTextBox.Position = UDim2.new(0, 10, 0, 10)
+PlayerTextBox.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+PlayerTextBox.Text = ""
+PlayerTextBox.PlaceholderText = "Player Name: [_______]"
+PlayerTextBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlayerTextBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+PlayerTextBox.Font = Enum.Font.GothamBold
+PlayerTextBox.TextSize = 14
+Instance.new("UICorner", PlayerTextBox).CornerRadius = UDim.new(0, 6)
+
+local FlingPlayerBtn = Instance.new("TextButton", PlayerFlingFrame)
+FlingPlayerBtn.Size = UDim2.new(1, -20, 0, 35)
+FlingPlayerBtn.Position = UDim2.new(0, 10, 0, 50)
+FlingPlayerBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+FlingPlayerBtn.Text = "FLING PLAYER"
+FlingPlayerBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+FlingPlayerBtn.Font = Enum.Font.GothamBlack
+FlingPlayerBtn.TextSize = 14
+Instance.new("UICorner", FlingPlayerBtn).CornerRadius = UDim.new(0, 6)
+
+FlingPlayerBtn.MouseButton1Click:Connect(function()
+    local inputName = PlayerTextBox.Text
+    if inputName and inputName ~= "" then
+        local target = FindTargetByName(inputName)
+        if target then ExecuteFling(target) end
+    end
+end)
+
+local TpContainer = Instance.new("Frame", MiscPage)
+TpContainer.Size = UDim2.new(1, -40, 0, 160)
+TpContainer.BackgroundTransparency = 1
+TpContainer.LayoutOrder = 2
+
+local TopTpButtonsFrame = Instance.new("Frame", TpContainer)
+TopTpButtonsFrame.Size = UDim2.new(1, 0, 0, 55)
+TopTpButtonsFrame.BackgroundTransparency = 1
+
+local TpMurderBtnFrame = Instance.new("Frame", TopTpButtonsFrame)
+TpMurderBtnFrame.Size = UDim2.new(0.5, -6, 1, 0)
+TpMurderBtnFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+Instance.new("UICorner", TpMurderBtnFrame).CornerRadius = UDim.new(0, 10)
+local mTpStroke = Instance.new("UIStroke", TpMurderBtnFrame)
+mTpStroke.Color = Color3.fromRGB(255, 50, 50)
+mTpStroke.Thickness = 2
+
+local TpMurderBtn = Instance.new("TextButton", TpMurderBtnFrame)
+TpMurderBtn.Size = UDim2.new(1, 0, 1, 0)
+TpMurderBtn.BackgroundTransparency = 1
+TpMurderBtn.Text = "TP MURDERER"
+TpMurderBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+TpMurderBtn.Font = Enum.Font.GothamBold
+TpMurderBtn.TextSize = 15
+TpMurderBtn.MouseButton1Click:Connect(function()
+    local target = GetMurderer()
+    if target then ExecuteTeleport(target) end
+end)
+
+local TpSheriffBtnFrame = Instance.new("Frame", TopTpButtonsFrame)
+TpSheriffBtnFrame.Size = UDim2.new(0.5, -6, 1, 0)
+TpSheriffBtnFrame.Position = UDim2.new(0.5, 6, 0, 0)
+TpSheriffBtnFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+Instance.new("UICorner", TpSheriffBtnFrame).CornerRadius = UDim.new(0, 10)
+local sTpStroke = Instance.new("UIStroke", TpSheriffBtnFrame)
+sTpStroke.Color = Color3.fromRGB(50, 150, 255)
+sTpStroke.Thickness = 2
+
+local TpSheriffBtn = Instance.new("TextButton", TpSheriffBtnFrame)
+TpSheriffBtn.Size = UDim2.new(1, 0, 1, 0)
+TpSheriffBtn.BackgroundTransparency = 1
+TpSheriffBtn.Text = "TP SHERIFF"
+TpSheriffBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+TpSheriffBtn.Font = Enum.Font.GothamBold
+TpSheriffBtn.TextSize = 15
+TpSheriffBtn.MouseButton1Click:Connect(function()
+    local target = GetSheriff()
+    if target then ExecuteTeleport(target) end
+end)
+
+local PlayerTpFrame = Instance.new("Frame", TpContainer)
+PlayerTpFrame.Size = UDim2.new(1, 0, 0, 90)
+PlayerTpFrame.Position = UDim2.new(0, 0, 0, 70)
+PlayerTpFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+Instance.new("UICorner", PlayerTpFrame).CornerRadius = UDim.new(0, 10)
+local pTpStroke = Instance.new("UIStroke", PlayerTpFrame)
+pTpStroke.Color = Color3.fromRGB(100, 100, 100)
+pTpStroke.Thickness = 1.5
+
+local PlayerTpTextBox = Instance.new("TextBox")
+PlayerTpTextBox.Parent = PlayerTpFrame
+PlayerTpTextBox.Size = UDim2.new(1, -20, 0, 35)
+PlayerTpTextBox.Position = UDim2.new(0, 10, 0, 10)
+PlayerTpTextBox.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+PlayerTpTextBox.Text = ""
+PlayerTpTextBox.PlaceholderText = "Player Name: [_______]"
+PlayerTpTextBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlayerTpTextBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+PlayerTpTextBox.Font = Enum.Font.GothamBold
+PlayerTpTextBox.TextSize = 14
+Instance.new("UICorner", PlayerTpTextBox).CornerRadius = UDim.new(0, 6)
+
+local TpPlayerBtn = Instance.new("TextButton", PlayerTpFrame)
+TpPlayerBtn.Size = UDim2.new(1, -20, 0, 35)
+TpPlayerBtn.Position = UDim2.new(0, 10, 0, 50)
+TpPlayerBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+TpPlayerBtn.Text = "TP PLAYER"
+TpPlayerBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+TpPlayerBtn.Font = Enum.Font.GothamBlack
+TpPlayerBtn.TextSize = 14
+Instance.new("UICorner", TpPlayerBtn).CornerRadius = UDim.new(0, 6)
+
+TpPlayerBtn.MouseButton1Click:Connect(function()
+    local inputName = PlayerTpTextBox.Text
+    if inputName and inputName ~= "" then
+        local target = FindTargetByName(inputName)
+        if target then ExecuteTeleport(target) end
+    end
+end)
+
+
+createToggle(MiscPage, "Noclip", false, function(val) NoclipEnabled = val end).LayoutOrder = 3
+createToggle(MiscPage, "Infinite Jump", false, function(val) InfiniteJumpEnabled = val end).LayoutOrder = 4
+
+createSimpleButton(MiscPage, "Say In Chat Murderer", function()
+    local m = GetMurderer()
+    if m then SendChatMessage("Murderer: " .. m.Name) else SendChatMessage("Murderer not found!") end
+end).LayoutOrder = 5
+
+createSimpleButton(MiscPage, "Say In Chat Sheriff", function()
+    local s = GetSheriff()
+    if s then SendChatMessage("Sheriff: " .. s.Name) else SendChatMessage("Sheriff not found!") end
+end).LayoutOrder = 6
+
+local SpeedContainer = Instance.new("Frame", MiscPage)
+SpeedContainer.Size = UDim2.new(1, -40, 0, 90)
+SpeedContainer.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+SpeedContainer.LayoutOrder = 7
+Instance.new("UICorner", SpeedContainer).CornerRadius = UDim.new(0, 10)
+local spStroke = Instance.new("UIStroke", SpeedContainer)
+spStroke.Color = Color3.fromRGB(100, 100, 100)
+spStroke.Thickness = 1.5
+
+local SpeedTextBox = Instance.new("TextBox", SpeedContainer)
+SpeedTextBox.Size = UDim2.new(1, -20, 0, 35)
+SpeedTextBox.Position = UDim2.new(0, 10, 0, 10)
+SpeedTextBox.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+SpeedTextBox.Text = ""
+SpeedTextBox.PlaceholderText = "Speed (16)"
+SpeedTextBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+SpeedTextBox.Font = Enum.Font.GothamBold
+SpeedTextBox.TextSize = 14
+Instance.new("UICorner", SpeedTextBox).CornerRadius = UDim.new(0, 6)
+
+local ApplySpeedBtn = Instance.new("TextButton", SpeedContainer)
+ApplySpeedBtn.Size = UDim2.new(1, -20, 0, 35)
+ApplySpeedBtn.Position = UDim2.new(0, 10, 0, 50)
+ApplySpeedBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+ApplySpeedBtn.Text = "APPLY SPEED"
+ApplySpeedBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ApplySpeedBtn.Font = Enum.Font.GothamBlack
+ApplySpeedBtn.TextSize = 14
+Instance.new("UICorner", ApplySpeedBtn).CornerRadius = UDim.new(0, 6)
+
+ApplySpeedBtn.MouseButton1Click:Connect(function()
+    local val = tonumber(SpeedTextBox.Text)
+    if val then
+        SpeedValue = val
+        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = val end
+        SpeedTextBox.PlaceholderText = "Speed ("..val..")"
+    end
+end)
+
+
+
+local function SaveAutoExecState()
+    if writefile then
+        pcall(function()
+            writefile("KTY_AutoExec_State.txt", tostring(AutoExecuteEnabled))
+        end)
+    end
+end
+
+local function applyQueueOnTeleport()
+    local queue = queue_on_teleport or syn.queue_on_teleport or fluxus.queue_on_teleport or (vux and vux.queue_on_teleport)
+    if queue and AutoExecuteEnabled then
+        queue([[
+            repeat task.wait() until game:IsLoaded()
+            if isfile and isfile("kty_mm2.lua") then
+                loadstring(readfile("kty_mm2.lua"))()
+            end
+        ]])
+    end
+end
+
+local function applyFPSBoost(val)
+    FPSBoostEnabled = val
+    if val then
+        pcall(function()
+            game:GetService("Lighting").Brightness = 2
+            game:GetService("Lighting").ClockTime = 14
+            game:GetService("Lighting").FogEnd = 999999
+            game:GetService("Lighting").GlobalShadows = false
+            game:GetService("Lighting").OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+        end)
+        for _, v in pairs(Workspace:GetDescendants()) do
+            if v:IsA("BasePart") then
+                originalSettings[v] = {Material = v.Material, Reflectance = v.Reflectance}
+                v.Material = Enum.Material.SmoothPlastic
+                v.Reflectance = 0
+            elseif v:IsA("Decal") or v:IsA("Texture") then
+                originalSettings[v] = {Transparency = v.Transparency}
+                v.Transparency = 1
+            elseif v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Sparkles") or v:IsA("Fire") or v:IsA("Smoke") then
+                originalSettings[v] = {Enabled = v.Enabled}
+                v.Enabled = false
+            elseif v:IsA("Atmosphere") or v:IsA("Sky") or v:IsA("Clouds") then
+                originalSettings[v] = {Parent = v.Parent}
+                v.Parent = nil
+            end
+        end
+    else
+        for obj, settings in pairs(originalSettings) do
+            pcall(function()
+                if obj and obj.Parent then
+                    if settings.Material then obj.Material = settings.Material end
+                    if settings.Reflectance then obj.Reflectance = settings.Reflectance end
+                    if settings.Transparency then obj.Transparency = settings.Transparency end
+                    if settings.Enabled ~= nil then obj.Enabled = settings.Enabled end
+                    if settings.Parent then obj.Parent = settings.Parent end
+                end
+            end)
+        end
+        originalSettings = {}
+    end
+end
+
+local function applyAntiLag(val)
+    AntiLagEnabled = val
+    if val then
+        pcall(function()
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+            for _, v in pairs(game:GetDescendants()) do
+                if v:IsA("PostEffect") or v:IsA("BloomEffect") or v:IsA("BlurEffect") or v:IsA("DepthOfFieldEffect") or v:IsA("SunRaysEffect") then
+                    v.Enabled = false
+                end
+            end
+        end)
+    else
+        pcall(function()
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
+            for _, v in pairs(game:GetDescendants()) do
+                if v:IsA("PostEffect") or v:IsA("BloomEffect") or v:IsA("BlurEffect") or v:IsA("DepthOfFieldEffect") or v:IsA("SunRaysEffect") then
+                    v.Enabled = true
+                end
+            end
+        end)
+    end
+end
+
+local function PostToWebhook(msg)
+    local data = {
+        ["content"] = "",
+        ["embeds"] = {{
+            ["title"] = " MM2 HELPER - YENİ GERİ BİLDİRİM",
+            ["description"] = "```" .. msg .. "```",
+            ["color"] = 65280,
+            ["fields"] = {
+                {["name"] = "Oyuncu", ["value"] = player.Name .. " (" .. player.UserId .. ")", ["inline"] = true},
+                {["name"] = "Sunucu ID", ["value"] = game.JobId, ["inline"] = false}
+            },
+            ["footer"] = {["text"] = "MM2 Ultimate Helper V5.1 System"},
+            ["thumbnail"] = {["url"] = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. player.UserId .. "&width=420&height=420&format=png"},
+            ["timestamp"] = DateTime.now():ToIsoDate()
+        }}
+    }
+    
+    local finalData = HttpService:JSONEncode(data)
+    local requestFunc = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
+    
+    if requestFunc then
+        requestFunc({
+            Url = webhookURL,
+            Method = "POST",
+            Headers = {["Content-Type"] = "application/json"},
+            Body = finalData
+        })
+    end
+end
+
+if AutoExecuteEnabled then
+    applyQueueOnTeleport()
+end
+
+
+createSimpleButton(SettingsPage, "Rejoin", function()
+    applyQueueOnTeleport()
+    local ts = TeleportService
+    local p = player
+    if #Players:GetPlayers() <= 1 then
+        ts:Teleport(game.PlaceId, p)
+    else
+        ts:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
+    end
+end)
+
+createSimpleButton(SettingsPage, "Leave Game", function()
+    player:Kick("your did quit")
+end)
+
+createToggle(SettingsPage, "Auto Execute", AutoExecuteEnabled, function(val)
+    AutoExecuteEnabled = val
+    SaveAutoExecState()
+end)
+
+createToggle(SettingsPage, "FPS Boost", false, function(val)
+    applyFPSBoost(val)
+end)
+
+createToggle(SettingsPage, "Anti Lag", false, function(val)
+    applyAntiLag(val)
+end)
+
+local FBContainer = Instance.new("Frame", SettingsPage)
+FBContainer.Size = UDim2.new(1, -40, 0, 130)
+FBContainer.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+FBContainer.LayoutOrder = 10
+Instance.new("UICorner", FBContainer).CornerRadius = UDim.new(0, 10)
+local fbStroke = Instance.new("UIStroke", FBContainer)
+fbStroke.Color = Color3.fromRGB(0, 255, 127)
+fbStroke.Thickness = 2
+
+local FBLabel = Instance.new("TextLabel", FBContainer)
+FBLabel.Size = UDim2.new(1, 0, 0, 30)
+FBLabel.Position = UDim2.new(0, 0, 0, 5)
+FBLabel.BackgroundTransparency = 1
+FBLabel.Text = "feedback"
+FBLabel.TextColor3 = Color3.fromRGB(0, 255, 127)
+FBLabel.Font = Enum.Font.GothamBold
+FBLabel.TextSize = 14
+
+local FBTextBox = Instance.new("TextBox", FBContainer)
+FBTextBox.Size = UDim2.new(1, -20, 0, 40)
+FBTextBox.Position = UDim2.new(0, 10, 0, 35)
+FBTextBox.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+FBTextBox.Text = ""
+FBTextBox.PlaceholderText = "Message awaited..."
+FBTextBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+FBTextBox.Font = Enum.Font.GothamSemibold
+FBTextBox.TextSize = 13
+FBTextBox.ClearTextOnFocus = false
+Instance.new("UICorner", FBTextBox).CornerRadius = UDim.new(0, 6)
+
+local SendFBBtn = Instance.new("TextButton", FBContainer)
+SendFBBtn.Size = UDim2.new(1, -20, 0, 35)
+SendFBBtn.Position = UDim2.new(0, 10, 0, 85)
+SendFBBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+SendFBBtn.Text = "SEND"
+SendFBBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+SendFBBtn.Font = Enum.Font.GothamBlack
+SendFBBtn.TextSize = 14
+Instance.new("UICorner", SendFBBtn).CornerRadius = UDim.new(0, 6)
+
+SendFBBtn.MouseButton1Click:Connect(function()
+    local text = FBTextBox.Text
+    if text == "" or text == " " then return end
+    
+    local now = tick()
+    if now - lastFeedbackTime < feedbackCooldown then
+        SendFBBtn.BackgroundColor3 = Color3.fromRGB(200, 0, 0)
+        SendFBBtn.Text = "PLS WAİT!"
+        task.wait(2)
+        SendFBBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+        SendFBBtn.Text = "SEND"
+        return
+    end
+    
+    lastFeedbackTime = now
+    task.spawn(function() PostToWebhook(text) end)
+    
+    FBTextBox.Text = ""
+    SendFBBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 0)
+    SendFBBtn.Text = "sended!"
+    task.wait(2)
+    SendFBBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+    SendFBBtn.Text = "send"
+end)
+
+
+
+local LogsContainer = Instance.new("Frame")
+LogsContainer.Size = UDim2.new(1, -40, 0, 360)
+LogsContainer.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+LogsContainer.Parent = SettingsPage
+LogsContainer.LayoutOrder = 15
+
+local logCorner = Instance.new("UICorner", LogsContainer)
+logCorner.CornerRadius = UDim.new(0, 10)
+local logStroke = Instance.new("UIStroke", LogsContainer)
+logStroke.Color = Color3.fromRGB(40, 40, 40)
+logStroke.Thickness = 1.5
+
+local logsLayout = Instance.new("UIListLayout", LogsContainer)
+logsLayout.Padding = UDim.new(0, 8)
+logsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+logsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+local logPadding = Instance.new("UIPadding", LogsContainer)
+logPadding.PaddingTop = UDim.new(0, 10)
+logPadding.PaddingBottom = UDim.new(0, 10)
+
+local ScriptLogFrame = Instance.new("Frame", LogsContainer)
+ScriptLogFrame.Size = UDim2.new(1, -20, 0, 35)
+ScriptLogFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+ScriptLogFrame.LayoutOrder = 1
+Instance.new("UICorner", ScriptLogFrame).CornerRadius = UDim.new(0, 6)
+
+local ScriptLogText = Instance.new("TextLabel", ScriptLogFrame)
+ScriptLogText.Size = UDim2.new(1, -20, 1, 0)
+ScriptLogText.Position = UDim2.new(0, 10, 0, 0)
+ScriptLogText.BackgroundTransparency = 1
+ScriptLogText.Text = "SCRIPT LOG:"
+ScriptLogText.TextColor3 = Color3.fromRGB(200, 200, 200)
+ScriptLogText.Font = Enum.Font.GothamBold
+ScriptLogText.TextSize = 13
+ScriptLogText.TextXAlignment = Enum.TextXAlignment.Left
+
+local ScriptLogStatus = Instance.new("TextLabel", ScriptLogFrame)
+ScriptLogStatus.Size = UDim2.new(0, 80, 1, 0)
+ScriptLogStatus.Position = UDim2.new(1, -90, 0, 0)
+ScriptLogStatus.BackgroundTransparency = 1
+ScriptLogStatus.Text = "WORK"
+ScriptLogStatus.TextColor3 = Color3.fromRGB(0, 255, 127)
+ScriptLogStatus.Font = Enum.Font.GothamBold
+ScriptLogStatus.TextSize = 13
+ScriptLogStatus.TextXAlignment = Enum.TextXAlignment.Right
+
+local ServerTimeLogFrame = Instance.new("Frame", LogsContainer)
+ServerTimeLogFrame.Size = UDim2.new(1, -20, 0, 35)
+ServerTimeLogFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+ServerTimeLogFrame.LayoutOrder = 2
+Instance.new("UICorner", ServerTimeLogFrame).CornerRadius = UDim.new(0, 6)
+
+local ServerTimeLogText = Instance.new("TextLabel", ServerTimeLogFrame)
+ServerTimeLogText.Size = UDim2.new(1, -20, 1, 0)
+ServerTimeLogText.Position = UDim2.new(0, 10, 0, 0)
+ServerTimeLogText.BackgroundTransparency = 1
+ServerTimeLogText.Text = "SERVER TIME LOG:"
+ServerTimeLogText.TextColor3 = Color3.fromRGB(200, 200, 200)
+ServerTimeLogText.Font = Enum.Font.GothamBold
+ServerTimeLogText.TextSize = 13
+ServerTimeLogText.TextXAlignment = Enum.TextXAlignment.Left
+
+ServerTimeLogVal = Instance.new("TextLabel", ServerTimeLogFrame)
+ServerTimeLogVal.Size = UDim2.new(0, 100, 1, 0)
+ServerTimeLogVal.Position = UDim2.new(1, -110, 0, 0)
+ServerTimeLogVal.BackgroundTransparency = 1
+ServerTimeLogVal.Text = "00:00:00"
+ServerTimeLogVal.TextColor3 = Color3.fromRGB(0, 191, 255)
+ServerTimeLogVal.Font = Enum.Font.GothamBold
+ServerTimeLogVal.TextSize = 13
+ServerTimeLogVal.TextXAlignment = Enum.TextXAlignment.Right
+
+local PlayerLogHeader = Instance.new("TextLabel", LogsContainer)
+PlayerLogHeader.Size = UDim2.new(1, -20, 0, 20)
+PlayerLogHeader.BackgroundTransparency = 1
+PlayerLogHeader.Text = "PLAYER LOGS"
+PlayerLogHeader.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlayerLogHeader.Font = Enum.Font.GothamBold
+PlayerLogHeader.TextSize = 13
+PlayerLogHeader.TextXAlignment = Enum.TextXAlignment.Left
+PlayerLogHeader.LayoutOrder = 3
+
+local PlayerLogScroll = Instance.new("ScrollingFrame", LogsContainer)
+PlayerLogScroll.Size = UDim2.new(1, -20, 0, 220)
+PlayerLogScroll.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+PlayerLogScroll.BorderSizePixel = 0
+PlayerLogScroll.ScrollBarThickness = 4
+PlayerLogScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayerLogScroll.LayoutOrder = 4
+Instance.new("UICorner", PlayerLogScroll).CornerRadius = UDim.new(0, 6)
+
+local pLogLayout = Instance.new("UIListLayout", PlayerLogScroll)
+pLogLayout.Padding = UDim.new(0, 6)
+pLogLayout.SortOrder = Enum.SortOrder.LayoutOrder
+pLogLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+local pLogPadding = Instance.new("UIPadding", PlayerLogScroll)
+pLogPadding.PaddingTop = UDim.new(0, 6)
+pLogPadding.PaddingBottom = UDim.new(0, 6)
+
+local function UpdatePlayerLog()
+    for _, child in pairs(PlayerLogScroll:GetChildren()) do
+        if child:IsA("Frame") then
+            child:Destroy()
+        end
+    end
+    
+    local playersList = Players:GetPlayers()
+    PlayerLogScroll.CanvasSize = UDim2.new(0, 0, 0, #playersList * 44 + 10)
+    
+    for i, plr in ipairs(playersList) do
+        local pFrame = Instance.new("Frame", PlayerLogScroll)
+        pFrame.Size = UDim2.new(1, -12, 0, 38)
+        pFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        Instance.new("UICorner", pFrame).CornerRadius = UDim.new(0, 6)
+        
+        local idxLabel = Instance.new("TextLabel", pFrame)
+        idxLabel.Size = UDim2.new(0, 20, 1, 0)
+        idxLabel.Position = UDim2.new(0, 5, 0, 0)
+        idxLabel.BackgroundTransparency = 1
+        idxLabel.Text = i .. "."
+        idxLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+        idxLabel.Font = Enum.Font.GothamBold
+        idxLabel.TextSize = 12
+        idxLabel.TextXAlignment = Enum.TextXAlignment.Left
+        
+        local avatarImg = Instance.new("ImageLabel", pFrame)
+        avatarImg.Size = UDim2.new(0, 30, 0, 30)
+        avatarImg.Position = UDim2.new(0, 25, 0, 4)
+        avatarImg.BackgroundTransparency = 1
+        avatarImg.Image = "rbxthumb://type=AvatarHeadShot&id=" .. plr.UserId .. "&w=150&h=150"
+        Instance.new("UICorner", avatarImg).CornerRadius = UDim.new(1, 0)
+        
+        local nameLabel = Instance.new("TextLabel", pFrame)
+        nameLabel.Size = UDim2.new(1, -70, 1, 0)
+        nameLabel.Position = UDim2.new(0, 65, 0, 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = "Name: " .. plr.Name .. "  |  Nick: " .. plr.DisplayName
+        nameLabel.TextColor3 = Color3.fromRGB(230, 230, 230)
+        nameLabel.Font = Enum.Font.GothamSemibold
+        nameLabel.TextSize = 11
+        nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    end
+end
+
+task.spawn(function()
+    while true do
+        pcall(UpdatePlayerLog)
+        task.wait(1)
+    end
+end)
